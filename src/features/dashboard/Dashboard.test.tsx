@@ -573,16 +573,19 @@ describe('Dashboard — an account excluded from Left to spend', () => {
     const { container } = renderScoped('/?account=acc-2');
 
     await waitFor(() => expect(screen.getByText('Left to spend')).toBeInTheDocument());
-    // Explicit single-account scope wins: 1000 + 200 − 50 − 30 − 900.
-    expect(container.querySelector('.hero-figure')).toHaveTextContent('220');
-    // The hero-foot totals read the same single-account scope, exclusion aside.
+    // Explicit single-account scope wins: 1000 + 200 − 50 − 30 − 900. The
+    // hero-foot totals, owed list, runway share (80 of 220 + 80 = 27%) and
+    // tiles read the same scope, exclusion aside — each on its own live
+    // query, so poll until they all settle.
     const foot = container.querySelector('.hero-foot');
-    expect(foot?.textContent).toMatch(/Income200/);
-    expect(foot?.textContent).toMatch(/Expenses80/);
-    // So do the owed list, the runway share (80 of 220 + 80 = 27%) and the tiles.
-    expect(screen.getByText('Charge exclue')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /27% of budget spent/ })).toBeInTheDocument();
-    expect([...document.querySelectorAll('.ql-lbl')].map((n) => n.textContent)).toContain('SingleHabit');
+    await waitFor(() => {
+      expect(container.querySelector('.hero-figure')).toHaveTextContent('220');
+      expect(foot?.textContent).toMatch(/Income200/);
+      expect(foot?.textContent).toMatch(/Expenses80/);
+      expect(screen.getByText('Charge exclue')).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: /27% of budget spent/ })).toBeInTheDocument();
+      expect([...document.querySelectorAll('.ql-lbl')].map((n) => n.textContent)).toContain('SingleHabit');
+    });
   });
 
   it('leaves the excluded account spending out of the runway', async () => {

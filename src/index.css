@@ -17,9 +17,11 @@
 @import '@fontsource/space-grotesk/latin-500.css';
 @import '@fontsource/space-grotesk/latin-700.css';
 
-/* 2. Tailwind utilities only (no base/preflight, no components) — after the
-      fonts, before the mock block so utilities can override at equal specificity. */
-@tailwind utilities;
+/* 2. Tailwind utilities only (no theme/preflight reset) — after the
+      fonts, before the mock block so utilities can override at equal specificity.
+      The legacy JS config (raw palettes, fonts, radii…) is reused via @config. */
+@import 'tailwindcss/utilities.css';
+@config '../tailwind.config.js';
 
 /* 3. === Verbatim validated mock design system === */
 /* ============================================================
