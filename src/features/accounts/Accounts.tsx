@@ -9,13 +9,14 @@ import { Icon } from '@/components/ui/Icon';
 import { Hero } from '@/components/ui/Hero';
 import { TintedIcon } from '@/components/ui/TintedIcon';
 import { Button } from '@/components/ui/Button';
+import { Toggle } from '@/components/ui/Toggle';
 import { Sheet } from '@/components/ui/Sheet';
 import { EmptyState } from '@/components/ui/EmptyState';
 import {
   useAccountsIncludingArchived,
   useAllTransactions,
 } from '@/hooks/selectors';
-import { accountBalance, totalBalance } from '@/lib/calc';
+import { accountBalance, isIncludedInLeftToSpend, totalBalance } from '@/lib/calc';
 import { formatCurrency } from '@/lib/format';
 import { currencySymbol, useCurrency } from '@/lib/currency';
 import {
@@ -181,7 +182,10 @@ function AccountCard({
         <TintedIcon color={account.color} icon={account.icon} variant="acct" />
         <div className="r-main">
           <div className="r-title">{account.name}</div>
-          <div className="r-sub">{t(`accountType.${account.type}`)}</div>
+          <div className="r-sub">
+            {t(`accountType.${account.type}`)}
+            {!isIncludedInLeftToSpend(account) && <> · {t('accounts.excludedFromLeftToSpend')}</>}
+          </div>
         </div>
       </div>
       <div className="row-between" style={{ marginTop: 10, paddingLeft: 30 }}>
@@ -211,6 +215,10 @@ function AccountFormSheet({
   const [name, setName] = useState(existing?.name ?? '');
   const [type, setType] = useState<AccountType>(existing?.type ?? 'courant');
   const [balance, setBalance] = useState(existing ? String(existing.openingBalance) : '');
+  // Absent on accounts created before the flag existed — those count.
+  const [includeInLeftToSpend, setIncludeInLeftToSpend] = useState(
+    existing?.includeInLeftToSpend !== false,
+  );
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
@@ -218,12 +226,13 @@ function AccountFormSheet({
     const opening = Number.parseFloat(balance.replace(',', '.')) || 0;
     try {
       if (existing) {
-        await updateAccount(existing.id, { name, type, openingBalance: opening });
+        await updateAccount(existing.id, { name, type, openingBalance: opening, includeInLeftToSpend });
       } else {
         await createAccount({
           name: name || t(`accountType.${type}`),
           type,
           openingBalance: opening,
+          includeInLeftToSpend,
         });
       }
       onClose();
@@ -298,6 +307,20 @@ function AccountFormSheet({
           >
             {currencySymbol(cur)}
           </span>
+        </div>
+
+        <div className="card tight" style={{ marginBottom: 20 }}>
+          <div className="row">
+            <div className="r-main">
+              <div className="r-title">{t('accounts.includeInLeftToSpend')}</div>
+              <div className="r-sub">{t('accounts.includeInLeftToSpendHint')}</div>
+            </div>
+            <Toggle
+              checked={includeInLeftToSpend}
+              onChange={setIncludeInLeftToSpend}
+              aria-label={t('accounts.includeInLeftToSpend')}
+            />
+          </div>
         </div>
 
         <Button full onClick={save} disabled={busy}>

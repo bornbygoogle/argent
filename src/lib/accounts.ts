@@ -8,6 +8,7 @@ export interface NewAccountInput {
   name: string;
   type: AccountType;
   openingBalance: number;
+  includeInLeftToSpend?: boolean;
 }
 
 function nowISO(): string {
@@ -27,6 +28,7 @@ export async function createAccount(input: NewAccountInput): Promise<string> {
     openingBalance: Number.isFinite(input.openingBalance) ? input.openingBalance : 0,
     order: count, // append
     archived: false,
+    includeInLeftToSpend: input.includeInLeftToSpend ?? true,
     createdAt: nowISO(),
   };
   await db.accounts.add(account);
@@ -37,9 +39,11 @@ export interface AccountPatch {
   name?: string;
   type?: AccountType;
   openingBalance?: number;
+  includeInLeftToSpend?: boolean;
 }
 
-/** Edit an account's name/type/opening balance. Color/icon follow the type. */
+/** Edit an account's name/type/opening balance/inclusion in Left to spend.
+ *  Color/icon follow the type. */
 export async function updateAccount(id: string, patch: AccountPatch): Promise<void> {
   const next: Partial<Account> = {};
   if (patch.name !== undefined) next.name = patch.name.trim() || 'Account';
@@ -51,6 +55,9 @@ export async function updateAccount(id: string, patch: AccountPatch): Promise<vo
   }
   if (patch.openingBalance !== undefined && Number.isFinite(patch.openingBalance)) {
     next.openingBalance = patch.openingBalance;
+  }
+  if (patch.includeInLeftToSpend !== undefined) {
+    next.includeInLeftToSpend = patch.includeInLeftToSpend;
   }
   await db.accounts.update(id, next);
 }

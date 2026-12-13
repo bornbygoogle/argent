@@ -41,6 +41,12 @@ export function accountBalance(account: Account, allTx: Transaction[]): number {
   return bal;
 }
 
+/** Whether the account counts toward "Left to spend" in the all-accounts view.
+ *  Absent (accounts created before the flag) means included. */
+export function isIncludedInLeftToSpend(account: Account): boolean {
+  return account.includeInLeftToSpend !== false;
+}
+
 /** Total live balance across the given accounts (net worth). */
 export function totalBalance(accounts: Account[], allTx: Transaction[]): number {
   return accounts.reduce((acc, a) => acc + accountBalance(a, allTx), 0);

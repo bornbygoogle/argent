@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { computeRunway } from '@/lib/runway';
@@ -17,7 +17,7 @@ import {
   useBudgetPeriod,
   useVariableExpenses,
 } from '@/hooks/selectors';
-import { accountBalance, isTransfer, totalBalance } from '@/lib/calc';
+import { accountBalance, isIncludedInLeftToSpend, isTransfer, totalBalance } from '@/lib/calc';
 import { currentMonth } from '@/lib/date';
 import { periodOf } from '@/lib/period';
 import { formatCurrency, formatSignedCurrency } from '@/lib/format';
@@ -52,12 +52,25 @@ export function Dashboard() {
   const categoryMap = useCategoryMap();
   const allTx = useAllTransactions();
   const scopedTx = useScopedTransactions(scope);
-  const summary = useMonthSummary(currentMonth(), scope);
   const recent = useRecentMovements(scope, 6);
+  // Accounts the user opted out of "Left to spend" drop out of the hero (and the
+  // owed list below) in the all-accounts view only: selecting such an account
+  // on its own still shows its own figure.
+  const includedAccounts = useMemo(() => accounts.filter(isIncludedInLeftToSpend), [accounts]);
+  const includedIds = useMemo(() => new Set(includedAccounts.map((a) => a.id)), [includedAccounts]);
+  const inHeroScope = (accountId: string) => scope !== 'all' || includedIds.has(accountId);
+  // The hero-foot totals read the same scope as the figure above them.
+  const summary = useMonthSummary(
+    currentMonth(),
+    scope,
+    undefined,
+    scope === 'all' ? includedIds : undefined,
+  );
   // What is owed is derived once (pay cycles, same scope as the hero below), so
   // this list can never disagree with "Left to spend" about the same bill.
   const todoRecurring = useOwedRecurrings(scope)
-    .owed.slice(0, 4)
+    .owed.filter((e) => inHeroScope(e.recurring.accountId))
+    .slice(0, 4)
     .map((e) => e.recurring);
   const online = useOnlineStatus();
   const { needsReconnect, signIn, busy: googleBusy } = useGoogleAuth();
@@ -67,7 +80,9 @@ export function Dashboard() {
   const [pendingRecur, setPendingRecur] = useState<Recurring | null>(null);
 
   const activeAccount = scope === 'all' ? undefined : accountMap.get(scope);
-  const balance = activeAccount ? accountBalance(activeAccount, allTx) : totalBalance(accounts, allTx);
+  const balance = activeAccount
+    ? accountBalance(activeAccount, allTx)
+    : totalBalance(includedAccounts, allTx);
   const scopeLabel = scope === 'all' ? t('scope.all') : activeAccount?.name ?? t('scope.all');
 
   // The home screen's job is to answer "what can I still spend?". It starts
@@ -80,9 +95,14 @@ export function Dashboard() {
   // left" and the pace notch measure against.
   const period = useBudgetPeriod();
   const scopedRecurrings = useScopedRecurrings(scope);
-  const stillDue = upcomingCommitments(scopedRecurrings, period.month, period.salaries);
+  // Same hero scope for the bills: an excluded account's balance is gone, so
+  // its upcoming bills and this cycle's spending on it must go too, or the
+  // runway would charge them against money that is no longer counted.
+  const heroRecurrings = scopedRecurrings.filter((r) => inHeroScope(r.accountId));
+  const stillDue = upcomingCommitments(heroRecurrings, period.month, period.salaries);
   const left = balance - stillDue;
   const variableSpent = useVariableExpenses(scope, period.month, period.salaries)
+    .filter((t) => inHeroScope(t.accountId))
     .reduce((s, t) => s + t.amount, 0);
   // The cycle's "budget" is what was free when it started: what is left now
   // plus what has been spent since. That keeps the bar's fill meaning "share
@@ -90,12 +110,12 @@ export function Dashboard() {
   const runway = computeRunway(left + variableSpent, variableSpent, new Date(), period);
   // With no commitments the figure would just repeat the balance, so the hero
   // falls back to the plain balance and the set-a-budget nudge.
-  const hasBudget = scopedRecurrings.some((r) => r.direction === 'expense');
+  const hasBudget = heroRecurrings.some((r) => r.direction === 'expense');
 
   const heroLabel = hasBudget
     ? t('dashboard.leftToSpend')
-    : scope === 'all' && accounts.length > 0
-      ? `${t('dashboard.balance')} · ${accounts.length}`
+    : scope === 'all' && includedAccounts.length > 0
+      ? `${t('dashboard.balance')} · ${includedAccounts.length}`
       : t('dashboard.balance');
   const heroFigure = hasBudget ? runway.remaining : balance;
   // With a single account its name appears on every row and tells you nothing —
@@ -108,6 +128,7 @@ export function Dashboard() {
     const counts = new Map<string, number>();
     for (const tx of scopedTx) {
       if (tx.kind !== 'expense' || !tx.categoryId) continue;
+      if (!inHeroScope(tx.accountId)) continue;
       if (periodOf(tx.date, period.salaries) !== period.month) continue;
       counts.set(tx.categoryId, (counts.get(tx.categoryId) ?? 0) + 1);
     }

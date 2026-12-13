@@ -152,19 +152,26 @@ export interface MonthSummary {
   net: number;
 }
 
-/** Income/expense totals for a period within a scope. */
+/** Income/expense totals for a period within a scope. When `accountIds` is
+ *  given, only those accounts' movements count — the Dashboard's all-accounts
+ *  hero passes its included set so its supporting totals match its figure. */
 export function useMonthSummary(
   month: string,
   scope: AccountScope,
   salaries: string[] = NO_SALARIES,
+  accountIds?: ReadonlySet<string>,
 ): MonthSummary {
   const tx = useScopedTransactions(scope);
   return useMemo(() => {
-    const inMonth = tx.filter((t) => periodOf(t.date, salaries) === month);
+    const inMonth = tx.filter(
+      (t) =>
+        periodOf(t.date, salaries) === month &&
+        (accountIds === undefined || accountIds.has(t.accountId)),
+    );
     const income = sumIncome(inMonth);
     const expense = sumExpenses(inMonth);
     return { income, expense, net: income - expense };
-  }, [tx, month, salaries]);
+  }, [tx, month, salaries, accountIds]);
 }
 
 /** Recent movements (scoped), newest first, capped to `limit`. */

@@ -31,6 +31,9 @@ export interface Account {
   openingBalance: number; // may be negative
   order: number;
   archived: boolean;
+  /** Absent on accounts created before this flag existed — absent means the
+   *  account counts toward "Left to spend" in the all-accounts view. */
+  includeInLeftToSpend?: boolean;
   createdAt: string; // ISO
 }
 

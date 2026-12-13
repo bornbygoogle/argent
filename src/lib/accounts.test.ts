@@ -3,7 +3,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '@/db/db';
-import { deleteAccountWithReassign } from '@/lib/accounts';
+import { createAccount, deleteAccountWithReassign, updateAccount } from '@/lib/accounts';
 import type { Account, Recurring, Transaction } from '@/types/models';
 
 const account = (id: string, over: Partial<Account> = {}): Account => ({
@@ -155,5 +155,29 @@ describe('deleting an account that is one side of a transfer', () => {
     expect((await db.transactions.get('leg-1'))?.counterAccountId).toBe('acc-other');
     expect((await db.transactions.get('leg-2'))?.counterAccountId).toBe('acc-savings');
     expect(await db.transactions.count()).toBe(2);
+  });
+});
+
+describe('account inclusion in Left to spend', () => {
+  it('creates accounts included by default', async () => {
+    const id = await createAccount({ name: 'New', type: 'courant', openingBalance: 10 });
+
+    expect((await db.accounts.get(id))?.includeInLeftToSpend).toBe(true);
+  });
+
+  it('persists exclusion and re-inclusion via updateAccount', async () => {
+    await updateAccount('acc-payer', { includeInLeftToSpend: false });
+    expect((await db.accounts.get('acc-payer'))?.includeInLeftToSpend).toBe(false);
+
+    await updateAccount('acc-payer', { includeInLeftToSpend: true });
+    expect((await db.accounts.get('acc-payer'))?.includeInLeftToSpend).toBe(true);
+  });
+
+  it('preserves an existing exclusion when a patch omits the flag', async () => {
+    await updateAccount('acc-payer', { includeInLeftToSpend: false });
+
+    await updateAccount('acc-payer', { name: 'Renamed' });
+
+    expect((await db.accounts.get('acc-payer'))?.includeInLeftToSpend).toBe(false);
   });
 });

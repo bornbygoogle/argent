@@ -13,6 +13,7 @@ import { GoogleAuthProvider } from '@/store/GoogleAuthContext';
 import { SettingsProvider } from '@/store/SettingsContext';
 import { Dashboard } from '@/features/dashboard/Dashboard';
 import { db } from '@/db/db';
+import { currentMonth } from '@/lib/date';
 import type { Account, Recurring as RecurringT, Transaction } from '@/types/models';
 
 const account = (id: string, name: string): Account => ({
@@ -488,5 +489,325 @@ describe('Dashboard — a settled bill leaves the figure alone', () => {
     await waitFor(() => expect(screen.getByText('Left to spend')).toBeInTheDocument());
     // Balance 500 + 2979,53 − 900 = 2579,53; nothing left to come.
     expect(container.querySelector('.hero-figure')).toHaveTextContent('2 579,53');
+  });
+});
+
+describe('Dashboard — an account excluded from Left to spend', () => {
+  it('leaves the excluded balance and its bills out of the hero in all-accounts view', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0)); // 27 Aug 2026
+
+    // acc-1 has no flag (created before it existed) and must count as included.
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 1000,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.bulkAdd([
+      rec('r-in', 'Loyer inclus', { amount: 100, dueDay: 5 }),
+      rec('r-out', 'Charge exclue', { accountId: 'acc-2', amount: 900, dueDay: 5 }),
+    ]);
+
+    const { container } = renderDashboard();
+
+    await waitFor(() => expect(screen.getByText('Left to spend')).toBeInTheDocument());
+    // Only acc-1 counts: 500 − 100. Counting everything would give 1500 − 1000 = 500,
+    // counting the excluded bill but not its balance would give −500.
+    expect(container.querySelector('.hero-figure')).toHaveTextContent('400');
+  });
+
+  it('does not list a bill from the excluded account in all-accounts view', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 28, 10, 0, 0));
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.bulkAdd([
+      rec('r-1', 'Loyer'),
+      rec('r-2', 'Assurance épargne', { accountId: 'acc-2' }),
+    ]);
+
+    renderDashboard();
+
+    await waitFor(() => expect(screen.getByText('Loyer')).toBeInTheDocument());
+    expect(screen.queryByText('Assurance épargne')).not.toBeInTheDocument();
+  });
+
+  it('still counts the excluded account when it is selected alone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0));
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 1000,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.add(
+      rec('r-out', 'Charge exclue', { accountId: 'acc-2', amount: 900, dueDay: 5 }),
+    );
+    await db.categories.add({
+      id: 'c-single', name: 'SingleHabit', icon: 'ShoppingCart', color: '#000',
+      isDefault: false, sortOrder: 0,
+    });
+    await db.transactions.bulkAdd([
+      {
+        id: 'tx-in', kind: 'income', accountId: 'acc-2', amount: 200, date: '2026-08-10',
+        createdAt: '2026-08-10T10:00:00.000Z', updatedAt: '2026-08-10T10:00:00.000Z',
+      },
+      {
+        id: 'tx-out', kind: 'expense', accountId: 'acc-2', amount: 50, date: '2026-08-11',
+        createdAt: '2026-08-11T10:00:00.000Z', updatedAt: '2026-08-11T10:00:00.000Z',
+      },
+      {
+        id: 'tx-cat', kind: 'expense', accountId: 'acc-2', amount: 30, categoryId: 'c-single',
+        date: '2026-08-12',
+        createdAt: '2026-08-12T10:00:00.000Z', updatedAt: '2026-08-12T10:00:00.000Z',
+      },
+    ]);
+
+    const { container } = renderScoped('/?account=acc-2');
+
+    await waitFor(() => expect(screen.getByText('Left to spend')).toBeInTheDocument());
+    // Explicit single-account scope wins: 1000 + 200 − 50 − 30 − 900.
+    expect(container.querySelector('.hero-figure')).toHaveTextContent('220');
+    // The hero-foot totals read the same single-account scope, exclusion aside.
+    const foot = container.querySelector('.hero-foot');
+    expect(foot?.textContent).toMatch(/Income200/);
+    expect(foot?.textContent).toMatch(/Expenses80/);
+    // So do the owed list, the runway share (80 of 220 + 80 = 27%) and the tiles.
+    expect(screen.getByText('Charge exclue')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /27% of budget spent/ })).toBeInTheDocument();
+    expect([...document.querySelectorAll('.ql-lbl')].map((n) => n.textContent)).toContain('SingleHabit');
+  });
+
+  it('leaves the excluded account spending out of the runway', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0)); // 27 Aug 2026
+
+    await db.accounts.update('acc-1', { openingBalance: 1000 });
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 0,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.add(rec('r-in', 'Loyer inclus', { amount: 100, dueDay: 5 }));
+    await db.transactions.bulkAdd([
+      {
+        id: 'tx-in', kind: 'expense', accountId: 'acc-1', amount: 100, date: '2026-08-11',
+        createdAt: '2026-08-11T10:00:00.000Z', updatedAt: '2026-08-11T10:00:00.000Z',
+      },
+      {
+        id: 'tx-out', kind: 'expense', accountId: 'acc-2', amount: 400, date: '2026-08-10',
+        createdAt: '2026-08-10T10:00:00.000Z', updatedAt: '2026-08-10T10:00:00.000Z',
+      },
+    ]);
+
+    renderDashboard();
+
+    // With the exclusion: left 800, spent 100 of 900 = 11%. Removing only the
+    // variable-spending filter leaves left at 800 (the runway cancels spent in
+    // the remaining figure) but spent becomes 500 of 1300 = 38%, so the share
+    // is the only witness. Removing the whole exclusion would give left 400
+    // and 500 of 900 = 56%.
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name: /11% of budget spent/ })).toBeInTheDocument(),
+    );
+  });
+
+  it('leaves the excluded account out of the hero-foot totals', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0)); // 27 Aug 2026
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 0,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.add(rec('r-in', 'Loyer inclus', { amount: 100, dueDay: 5 }));
+    const tx = (id: string, accountId: string, kind: 'income' | 'expense', amount: number) => ({
+      id, kind, accountId, amount, date: '2026-08-10',
+      createdAt: '2026-08-10T10:00:00.000Z', updatedAt: '2026-08-10T10:00:00.000Z',
+    });
+    await db.transactions.bulkAdd([
+      tx('tx-in-in', 'acc-1', 'income', 200),
+      tx('tx-in-out', 'acc-1', 'expense', 100),
+      tx('tx-out-in', 'acc-2', 'income', 700),
+      tx('tx-out-out', 'acc-2', 'expense', 400),
+    ]);
+
+    const { container } = renderDashboard();
+
+    await waitFor(() => expect(screen.getByText('Left to spend')).toBeInTheDocument());
+    const foot = container.querySelector('.hero-foot');
+    expect(foot).toHaveTextContent('200');
+    expect(foot).toHaveTextContent('100');
+    expect(foot?.textContent).not.toContain('700');
+    expect(foot?.textContent).not.toContain('900');
+  });
+
+  it('does not count excluded-account spending toward the quick-log tiles', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0)); // 27 Aug 2026
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 0,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.categories.bulkAdd([
+      { id: 'c-out', name: 'ExcludedHabit', icon: 'ShoppingCart', color: '#000', isDefault: false, sortOrder: 0 },
+      { id: 'c-in', name: 'IncludedHabit', icon: 'ShoppingCart', color: '#000', isDefault: false, sortOrder: 1 },
+    ]);
+    const expense = (id: string, accountId: string, categoryId: string): Transaction => ({
+      id, kind: 'expense', accountId, categoryId, amount: 10, date: '2026-08-10',
+      createdAt: '2026-08-10T10:00:00.000Z', updatedAt: '2026-08-10T10:00:00.000Z',
+    });
+    await db.transactions.bulkAdd([
+      expense('e-1', 'acc-2', 'c-out'),
+      expense('e-2', 'acc-2', 'c-out'),
+      expense('e-3', 'acc-2', 'c-out'),
+      expense('e-4', 'acc-1', 'c-in'),
+    ]);
+
+    renderDashboard();
+
+    const tiles = () => [...document.querySelectorAll('.ql-lbl')].map((n) => n.textContent);
+    await waitFor(() => expect(tiles().length).toBeGreaterThan(0));
+    expect(tiles()).toEqual(['IncludedHabit']);
+  });
+
+  it('counts only included accounts in the no-budget balance fallback', async () => {
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 1000,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+
+    const { container } = renderDashboard();
+
+    await waitFor(() => expect(screen.getByText('Balance · 1')).toBeInTheDocument());
+    expect(container.querySelector('.hero-figure')).toHaveTextContent('500');
+  });
+
+  it('fills the owed list from included bills behind four excluded ones', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 28, 10, 0, 0));
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.bulkAdd([
+      rec('r-x1', 'Excluded 1', { accountId: 'acc-2' }),
+      rec('r-x2', 'Excluded 2', { accountId: 'acc-2' }),
+      rec('r-x3', 'Excluded 3', { accountId: 'acc-2' }),
+      rec('r-x4', 'Excluded 4', { accountId: 'acc-2' }),
+      rec('r-in', 'IncludedLate'),
+    ]);
+
+    renderDashboard();
+
+    // Filtering happens before the slice of four, so the fifth bill still shows.
+    await waitFor(() => expect(screen.getByText('IncludedLate')).toBeInTheDocument());
+    expect(screen.queryByText('Excluded 1')).not.toBeInTheDocument();
+  });
+
+  it('zeroes the hero when every account is excluded', async () => {
+    await db.accounts.update('acc-1', { includeInLeftToSpend: false });
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 1000,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    // Movement rows prove the data actually loaded (the plain "Balance" label
+    // and zero figure also show on the first, still-empty render), and dating
+    // them in the real current month makes the zeroed hero-foot below prove
+    // the empty included set filtered them out, not the calendar.
+    const day = `${currentMonth()}-10`;
+    await db.transactions.bulkAdd([
+      {
+        id: 'tx-marker-in', kind: 'income', accountId: 'acc-1', amount: 77,
+        merchant: 'AllExcludedMarker', date: day,
+        createdAt: `${day}T10:00:00.000Z`, updatedAt: `${day}T10:00:00.000Z`,
+      },
+      {
+        id: 'tx-marker-out', kind: 'expense', accountId: 'acc-1', amount: 33,
+        merchant: 'AllExcludedExpense', date: day,
+        createdAt: `${day}T10:00:00.000Z`, updatedAt: `${day}T10:00:00.000Z`,
+      },
+    ]);
+
+    const { container } = renderDashboard();
+
+    await waitFor(() => expect(screen.getByText('AllExcludedMarker')).toBeInTheDocument());
+    expect(screen.getByText('Balance')).toBeInTheDocument();
+    expect(container.querySelector('.hero-figure')).toHaveTextContent('0');
+    const foot = container.querySelector('.hero-foot');
+    expect(foot?.textContent).toMatch(/Income0/);
+    expect(foot?.textContent).toMatch(/Expenses0/);
+    expect(foot?.textContent).not.toContain('77');
+    expect(foot?.textContent).not.toContain('33');
+  });
+
+  it('falls back to the included balance when only excluded bills exist', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0)); // 27 Aug 2026
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 1000,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.add(
+      rec('r-out', 'Charge exclue', { accountId: 'acc-2', amount: 900, dueDay: 5 }),
+    );
+
+    const { container } = renderDashboard();
+
+    // No included bill means no budget: plain balance fallback over the one
+    // included account, not the "Left to spend" hero.
+    await waitFor(() => expect(screen.getByText('Balance · 1')).toBeInTheDocument());
+    expect(screen.queryByText('Left to spend')).not.toBeInTheDocument();
+    expect(container.querySelector('.hero-figure')).toHaveTextContent('500');
+  });
+
+  it('keys transfer bills on the paying account, not the receiver', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 27, 10, 0, 0)); // 27 Aug 2026
+
+    await db.accounts.add({
+      ...account('acc-2', 'Épargne'),
+      openingBalance: 0,
+      order: 1,
+      includeInLeftToSpend: false,
+    });
+    await db.recurrings.bulkAdd([
+      // Money leaving the included account to the excluded one still counts.
+      rec('r-out', 'Transfert sortant', { amount: 300, dueDay: 5, receiverAccountId: 'acc-2' }),
+      // Money arriving from the excluded account counts only once it lands.
+      rec('r-in', 'Transfert entrant', {
+        accountId: 'acc-2', amount: 900, dueDay: 5, receiverAccountId: 'acc-1',
+      }),
+    ]);
+
+    const { container } = renderDashboard();
+
+    await waitFor(() => expect(screen.getByText('Left to spend')).toBeInTheDocument());
+    // 500 − 300 outgoing; the 900 incoming is not subtracted.
+    expect(container.querySelector('.hero-figure')).toHaveTextContent('200');
+    expect(screen.getByText('Transfert sortant')).toBeInTheDocument();
+    expect(screen.queryByText('Transfert entrant')).not.toBeInTheDocument();
   });
 });
